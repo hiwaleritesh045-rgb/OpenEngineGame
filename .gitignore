@@ -396,3 +396,27 @@ $RECYCLE.BIN/
 *.msp
 *.lnk
 *.generated.props
+
+############################
+### OpenEngineGame files ###
+############################
+
+# Local editor/import caches.
+.godot/
+.openenginegame/
+
+# The embedded SDK translation unit is generated from the tracked SDK headers.
+# It must be tracked because the engine build consumes it directly.
+!modules/openenginegame/cpp_script_sdk_embedded.gen.cpp
+
+# Never commit local credentials or secret material.
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+secrets/
+openenginegame_ai.cfg
