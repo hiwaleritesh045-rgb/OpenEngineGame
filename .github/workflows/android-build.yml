@@ -264,7 +264,29 @@ jobs:
 
             grep -q "package: name='org.openenginegame.demo'" "build/${name}.badging.txt"
             grep -q "native-code: 'arm64-v8a'" "build/${name}.badging.txt"
-            grep -q "launchable-activity:" "build/${name}.badging.txt"
+            # Godot's launcher is an <activity-alias>, which aapt2 badging does
+            # not report as launchable-activity. Dump the manifest and verify
+            # that an activity-alias declares both MAIN and LAUNCHER.
+            "$AAPT2" dump xmltree --file AndroidManifest.xml "$apk" > "build/${name}.manifest.txt"
+            grep -q "E: activity-alias" "build/${name}.manifest.txt"
+            awk '
+              /^[[:space:]]*E: activity-alias / {
+                in_alias = 1
+                alias_indent = match($0, /E: /)
+                main = 0
+                launcher = 0
+                next
+              }
+              in_alias && /^[[:space:]]*E: / {
+                if (match($0, /E: /) <= alias_indent) {
+                  in_alias = 0
+                }
+              }
+              in_alias && /android\.intent\.action\.MAIN/ { main = 1 }
+              in_alias && /android\.intent\.category\.LAUNCHER/ { launcher = 1 }
+              in_alias && main && launcher { found = 1 }
+              END { exit(found ? 0 : 1) }
+            ' "build/${name}.manifest.txt"
             grep -q "lib/arm64-v8a/libgodot_android.so" "build/${name}.contents.txt"
             grep -q "Verifies" "build/${name}.signing.txt"
 
@@ -300,4 +322,5 @@ jobs:
             build/*.signing.txt
             build/*.zipalign.txt
             build/*.contents.txt
+            build/*.manifest.txt
           retention-days: 30
