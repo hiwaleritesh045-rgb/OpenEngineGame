@@ -420,3 +420,8 @@ $RECYCLE.BIN/
 *.keystore
 secrets/
 openenginegame_ai.cfg
+
+# Tracked upstream fixtures that intentionally match the broad secret globs.
+!platform/android/java/editor/src/main/assets/keystores/debug.keystore
+!tests/data/crypto/in.key
+!tests/data/crypto/in.prime256v1.key
