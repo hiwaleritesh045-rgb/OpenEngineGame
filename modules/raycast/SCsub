@@ -6,6 +6,17 @@ Import("env_modules")
 
 env_raycast = env_modules.Clone()
 
+# Keep Embree's ISA namespace consistent with the rest of the engine.
+# Godot targets x86-64 with SSE4.2 (see the main SConstruct), but some
+# distributions (e.g. Ubuntu 26.04 with GCC 15) configure a x86-64-v3 (AVX2)
+# default. Embree selects its namespace from the compiler's ISA defines, and
+# its bvh.cpp only instantiates the 4-wide BVHN when AVX is disabled, so an
+# implicit AVX2 default produces undefined embree::avx2::BVHN<4> symbols.
+# Pin the baseline explicitly for both Embree and the Raycast module sources
+# so all translation units agree on the same ISA namespace.
+if not env.msvc and env["arch"] == "x86_64":
+    env_raycast.Append(CCFLAGS=["-march=x86-64", "-msse4.2", "-mpopcnt"])
+
 # Thirdparty source files
 
 thirdparty_obj = []
