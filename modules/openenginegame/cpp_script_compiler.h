@@ -52,5 +52,32 @@ public:
 	 */
 	static Error compile_and_load(const String &p_source_path, const String &p_source_code, CppCompileResult &r_result);
 
+	/*
+	 * Ensures the embedded SDK headers are written to p_sdk_dir.
+	 * Returns OK on success, or an error code if the directory cannot be created
+	 * or the headers cannot be written. Sets r_error with a description on failure.
+	 */
+	static Error ensure_sdk_headers(const String &p_sdk_dir, String &r_error);
+
+	/*
+	 * Finds a suitable C++ compiler (clang++, g++, or c++) from PATH or OEG_CXX.
+	 * Returns the compiler path on success, or an empty string if none is found.
+	 */
+	static String find_compiler();
+
+	/*
+	 * Returns a fingerprint string that changes when the SDK headers or the
+	 * compiler toolchain change. Use this as part of a cache key to invalidate
+	 * compiled script caches when the SDK or toolchain is updated.
+	 */
+	static String get_dependency_fingerprint(const String &p_source_path, const String &p_source_code);
+
+	/*
+	 * Returns the file name expected for a prebuilt (cross-compiled) script
+	 * library. Platforms without a runtime C++ compiler (e.g. Android) load
+	 * these from res://openenginegame_prebuilt/.
+	 */
+	static String get_prebuilt_library_name(const String &p_source_path, const String &p_source_code);
+
 	static String get_library_suffix();
 };

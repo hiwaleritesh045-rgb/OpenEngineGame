@@ -179,7 +179,8 @@ jobs:
           "$SDKMANAGER" --install \
             "platform-tools" \
             "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" \
-            "platforms;android-${ANDROID_PLATFORM_VERSION}"
+            "platforms;android-${ANDROID_PLATFORM_VERSION}" \
+            "ndk;${ANDROID_NDK_VERSION}"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends clang
 
@@ -212,6 +213,18 @@ jobs:
               exit 1
               ;;
           esac
+
+      - name: Cross-compile prebuilt C++ scripts for Android
+        run: |
+          NDK_CXX="$ANDROID_HOME/ndk/${ANDROID_NDK_VERSION}/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android24-clang++"
+          python3 modules/openenginegame/tools/prepare_prebuilt_scripts.py \
+            --project samples/openenginegame_cpp_demo \
+            --compiler "$NDK_CXX" \
+            --sdk modules/openenginegame/sdk \
+            --output samples/openenginegame_cpp_demo/openenginegame_prebuilt \
+            --verbose
+          ls -l samples/openenginegame_cpp_demo/openenginegame_prebuilt
+          file samples/openenginegame_cpp_demo/openenginegame_prebuilt/*.so
 
       - name: Export debug and release APKs
         run: |
@@ -252,7 +265,7 @@ jobs:
           AAPT2="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/aapt2"
           APKSIGNER="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/apksigner"
           ZIPALIGN="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/zipalign"
-          set -e
+          set -euo pipefail
 
           for apk in build/OpenEngineGame-demo-debug.apk build/OpenEngineGame-demo-release.apk; do
             name="$(basename "$apk" .apk)"
@@ -288,6 +301,7 @@ jobs:
               END { exit(found ? 0 : 1) }
             ' "build/${name}.manifest.txt"
             grep -q "lib/arm64-v8a/libgodot_android.so" "build/${name}.contents.txt"
+            grep -q "openenginegame_prebuilt/.*\\.so" "build/${name}.contents.txt"
             grep -q "Verifies" "build/${name}.signing.txt"
 
             if grep -E "lib/(armeabi-v7a|x86|x86_64)/" "build/${name}.contents.txt"; then
