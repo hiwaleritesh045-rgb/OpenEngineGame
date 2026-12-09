@@ -1,0 +1,57 @@
+name: 🧪 C++ SDK Tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [openenginegame]
+    paths:
+      - "modules/openenginegame/**"
+      - "samples/openenginegame_cpp_demo/**"
+      - ".github/workflows/cpp-tests.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  sdk-abi:
+    name: SDK ABI and prebuilt tooling
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Install compiler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang
+
+      - name: Verify the embedded SDK headers are in sync
+        run: |
+          python3 modules/openenginegame/tools/embed_sdk.py
+          git diff --exit-code modules/openenginegame/cpp_script_sdk_embedded.gen.cpp
+
+      - name: Cross-compile the demo script with the prebuilt tool
+        run: |
+          python3 modules/openenginegame/tools/prepare_prebuilt_scripts.py \
+            --project samples/openenginegame_cpp_demo \
+            --compiler clang++ \
+            --sdk modules/openenginegame/sdk \
+            --output build/prebuilt \
+            --verbose
+          test -f build/prebuilt/manifest.txt
+          ls -l build/prebuilt
+          file build/prebuilt/*.so
+          nm -D --defined-only build/prebuilt/*.so | grep -q openenginegame_script_create
+          nm -D --defined-only build/prebuilt/*.so | grep -q openenginegame_script_destroy
+          nm -D --defined-only build/prebuilt/*.so | grep -q openenginegame_script_info
+
+      - name: Build and run the ABI smoke test
+        run: |
+          clang++ -std=c++17 -Wall -Wextra \
+            -I modules/openenginegame/sdk \
+            modules/openenginegame/tests/sdk_abi_test.cpp \
+            -ldl -o build/sdk_abi_test
+          ./build/sdk_abi_test build/prebuilt/*.so

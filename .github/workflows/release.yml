@@ -1,0 +1,165 @@
+name: 📦 Android Alpha Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "GitHub Actions run ID that produced openenginegame-android-apk."
+        required: true
+        type: string
+      tag:
+        description: "Release tag."
+        required: true
+        default: "android-alpha-1"
+        type: string
+
+permissions:
+  contents: write
+  actions: read
+
+env:
+  ANDROID_BUILD_TOOLS_VERSION: "36.1.0"
+
+jobs:
+  publish:
+    name: Verify and publish Android APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Download verified build artifacts
+        uses: actions/download-artifact@v8
+        with:
+          name: openenginegame-android-apk
+          path: release-artifacts
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Install Android build tools
+        run: |
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          fi
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" --install "build-tools;${ANDROID_BUILD_TOOLS_VERSION}" "platforms;android-36"
+
+      - name: Verify release artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -l release-artifacts
+          test -f release-artifacts/OpenEngineGame-demo-debug.apk
+          test -f release-artifacts/OpenEngineGame-demo-release.apk
+          test -f release-artifacts/BUILD_INFO.txt
+
+          AAPT2="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/aapt2"
+          APKSIGNER="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/apksigner"
+          ZIPALIGN="$ANDROID_HOME/build-tools/${ANDROID_BUILD_TOOLS_VERSION}/zipalign"
+
+          for apk in release-artifacts/*.apk; do
+            name="$(basename "$apk" .apk)"
+            echo "=== $apk ==="
+            "$AAPT2" dump badging "$apk" | tee "${name}.badging.txt"
+            "$APKSIGNER" verify --verbose --print-certs "$apk" | tee "${name}.signing.txt"
+            "$ZIPALIGN" -c -v 4 "$apk" > "${name}.zipalign.txt"
+            grep -q "package: name='org.openenginegame.demo'" "${name}.badging.txt"
+            grep -q "native-code: 'arm64-v8a'" "${name}.badging.txt"
+            grep -q "Verifies" "${name}.signing.txt"
+            sha256sum "$apk"
+
+            # Godot's launcher is an <activity-alias>, which aapt2 badging
+            # does not report as launchable-activity. Dump the manifest and
+            # verify that an activity-alias declares both MAIN and LAUNCHER.
+            "$AAPT2" dump xmltree --file AndroidManifest.xml "$apk" > "${name}.manifest.txt"
+            grep -q "E: activity-alias" "${name}.manifest.txt"
+            awk '
+              /^[[:space:]]*E: activity-alias / {
+                in_alias = 1
+                alias_indent = match($0, /E: /)
+                main = 0
+                launcher = 0
+                next
+              }
+              in_alias && /^[[:space:]]*E: / {
+                if (match($0, /E: /) <= alias_indent) {
+                  in_alias = 0
+                }
+              }
+              in_alias && /android\.intent\.action\.MAIN/ { main = 1 }
+              in_alias && /android\.intent\.category\.LAUNCHER/ { launcher = 1 }
+              in_alias && main && launcher { found = 1 }
+              END { exit(found ? 0 : 1) }
+            ' "${name}.manifest.txt"
+          done
+
+          # The release only publishes a single-ABI arm64 APK.
+          for apk in release-artifacts/*.apk; do
+            if unzip -l "$apk" | grep -E "lib/(armeabi-v7a|x86|x86_64)/"; then
+              echo "::error::$apk contains unexpected ABIs."
+              exit 1
+            fi
+            unzip -l "$apk" | grep -q "lib/arm64-v8a/libgodot_android.so"
+            unzip -l "$apk" | grep -q "openenginegame_prebuilt/.*\\.so"
+          done
+
+          # The BUILD_INFO commit must match the workflow run being published.
+          RUN_SHA="$(gh run view "${{ inputs.run_id }}" --repo "${{ github.repository }}" --json headSha --jq .headSha)"
+          grep -q "Git commit: ${RUN_SHA}" release-artifacts/BUILD_INFO.txt
+          echo "RUN_SHA=${RUN_SHA}" >> "$GITHUB_ENV"
+
+      - name: Generate release notes
+        run: |
+          {
+            echo "# OpenEngineGame Android Alpha"
+            echo ""
+            echo "Real debug and release APKs exported from the OpenEngineGame fork of Godot 4.8."
+            echo "Artifacts were built by GitHub Actions run [${{ inputs.run_id }}](https://github.com/${{ github.repository }}/actions/runs/${{ inputs.run_id }})."
+            echo ""
+            echo "## Build info"
+            echo '```'
+            cat release-artifacts/BUILD_INFO.txt
+            echo '```'
+            echo ""
+            echo "## Install"
+            echo ""
+            echo '```sh'
+            echo "adb install -r OpenEngineGame-demo-debug.apk"
+            echo "# or"
+            echo "adb install -r OpenEngineGame-demo-release.apk"
+            echo '```'
+            echo ""
+            echo "Both APKs target 64-bit ARM Android devices (arm64-v8a) only."
+            echo ""
+            echo "## Limitations"
+            echo ""
+            echo "- This is an alpha build signed with an ephemeral CI keystore, not a Play Store upload key. Uninstall any previous build before installing a newer one."
+            echo "- C++ scripts are cross-compiled for Android during export. On-device C++ source compilation is not supported yet."
+            echo "- The APK is validated statically (package, ABI, signature, alignment, launcher alias, packaged libraries). Launch testing on a physical Android device must be performed separately."
+          } > release-notes.md
+          cat release-notes.md
+
+      - name: Create GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "${{ inputs.tag }}" --repo "${{ github.repository }}" > /dev/null 2>&1; then
+            echo "::error::Release tag '${{ inputs.tag }}' already exists."
+            exit 1
+          fi
+          gh release create "${{ inputs.tag }}" \
+            --repo "${{ github.repository }}" \
+            --target "$RUN_SHA" \
+            --title "OpenEngineGame Android Alpha" \
+            --notes-file release-notes.md \
+            --prerelease \
+            release-artifacts/OpenEngineGame-demo-debug.apk \
+            release-artifacts/OpenEngineGame-demo-release.apk \
+            release-artifacts/BUILD_INFO.txt
